@@ -1,0 +1,92 @@
+<!doctype html>
+<!-- =========================================================================
+     Live Zoom participant counter — STANDALONE hosted page (for <iframe>)
+     This is the page that gets embedded via an iframe on hosts that only allow
+     iframes (e.g. Mighty Networks). It is served publicly by the Supabase edge
+     function `zoom-counter`, so the iframe src is:
+       https://ctewmngpsthybnbptyac.supabase.co/functions/v1/zoom-counter
+
+     Optional styling via query string (all optional):
+       ?size=96          number font size (px, or any CSS size)
+       ?color=%23ffffff  number+label color (URL-encode the #)
+       ?label=in%20the%20room   small caption under the number
+       ?labelsize=16     caption font size
+     e.g. .../zoom-counter?size=120&color=%23fff&label=live%20now
+
+     Updates instantly via Supabase Realtime, with a 15s polling safety-net that
+     self-heals if a realtime event is ever missed or the socket drops.
+     ========================================================================= -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Live participants</title>
+<style>
+  :root { color-scheme: light dark; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    background: transparent;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  #wrap { text-align: center; line-height: 1; }
+  #count { font-weight: 700; font-variant-numeric: tabular-nums; }
+  #label { opacity: .7; margin-top: .35em; font-weight: 500; }
+</style>
+</head>
+<body>
+  <div id="wrap">
+    <div id="count">–</div>
+    <div id="label"></div>
+  </div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script>
+(function () {
+  var SUPABASE_URL  = "https://ctewmngpsthybnbptyac.supabase.co";
+  var SUPABASE_ANON = "sb_publishable_6L1prcc8HZbhcUPmmz5f3Q_VYzjXoQF";
+  var MEETING_ID    = "81053568396";
+
+  var q       = new URLSearchParams(location.search);
+  var wrap    = document.getElementById("wrap");
+  var countEl = document.getElementById("count");
+  var labelEl = document.getElementById("label");
+
+  // --- optional styling from query params ---
+  var size = q.get("size") || "72";
+  countEl.style.fontSize = /^[0-9]+$/.test(size) ? size + "px" : size;
+  var color = q.get("color"); if (color) wrap.style.color = color;
+  var label = q.get("label") || ""; labelEl.textContent = label;
+  var lsize = q.get("labelsize") || "16";
+  labelEl.style.fontSize = /^[0-9]+$/.test(lsize) ? lsize + "px" : lsize;
+
+  function render(n) { countEl.textContent = (n == null ? 0 : n); }
+
+  // --- polling (initial load + 15s safety-net) ---
+  var rest = SUPABASE_URL + "/rest/v1/zoom_live_count?select=count&meeting_id=eq."
+           + encodeURIComponent(MEETING_ID);
+  function poll() {
+    fetch(rest, { headers: { apikey: SUPABASE_ANON, Authorization: "Bearer " + SUPABASE_ANON } })
+      .then(function (r) { return r.json(); })
+      .then(function (rows) { if (Array.isArray(rows)) render(rows[0] ? rows[0].count : 0); })
+      .catch(function () { /* keep last value on transient error */ });
+  }
+  poll();
+  setInterval(poll, 15000);
+
+  // --- realtime (instant updates) ---
+  try {
+    var client = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
+    client.channel("zoom_live_count:" + MEETING_ID)
+      .on("postgres_changes", {
+        event: "*", schema: "public", table: "zoom_live_count",
+        filter: "meeting_id=eq." + MEETING_ID
+      }, function (payload) {
+        if (payload.new && typeof payload.new.count === "number") render(payload.new.count);
+      })
+      .subscribe();
+  } catch (e) { /* realtime unavailable → the 15s poll still keeps it fresh */ }
+})();
+</script>
+</body>
+</html>
